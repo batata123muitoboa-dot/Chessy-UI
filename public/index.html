@@ -1,0 +1,130 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Chessy</title>
+    <link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+    <div class="app">
+        <header class="header">
+            <div class="brand">Chessy</div>
+
+            <nav class="tabs" aria-label="Modes">
+                <button class="nav-btn active" data-mode="vs-ai">vs Engine</button>
+                <button class="nav-btn" data-mode="automated">Engine vs Engine</button>
+                <button class="nav-btn" data-mode="pvp">Pass &amp; Play</button>
+            </nav>
+
+            <div class="header-right">
+                <select id="board-theme" class="select" title="Board theme">
+                    <option value="green">Green</option>
+                    <option value="brown">Wood</option>
+                    <option value="blue">Slate</option>
+                </select>
+            </div>
+        </header>
+
+        <main class="main">
+            <div class="board-area">
+                <div class="eval-bar" id="eval-bar" title="Evaluation">
+                    <div class="eval-fill-black" id="eval-fill-black"></div>
+                    <span class="eval-score" id="eval-score">0.0</span>
+                </div>
+
+                <div class="board-col">
+                    <div class="player-row" id="top-player">
+                        <div class="player-left">
+                            <span class="player-icon" id="top-avatar"></span>
+                            <span class="player-name" id="top-name">Chessy</span>
+                            <span class="captured-row" id="top-captured"></span>
+                        </div>
+                        <span class="turn-dot" id="top-turn"></span>
+                    </div>
+
+                    <div class="board-container">
+                        <div class="chessboard theme-green" id="chessboard"></div>
+
+                        <div class="promotion-overlay hidden" id="promotion-modal">
+                            <div class="modal-box">
+                                <div class="modal-title">Promote</div>
+                                <div class="promotion-choices" id="promotion-choices"></div>
+                            </div>
+                        </div>
+
+                        <div class="gameover-overlay hidden" id="gameover-modal">
+                            <div class="modal-box">
+                                <h2 id="gameover-title">Checkmate</h2>
+                                <p id="gameover-subtitle">White wins</p>
+                                <button class="btn btn-primary" id="gameover-new-btn">New Game</button>
+                            </div>
+                        </div>
+                    </div>
+
+                    <div class="player-row" id="bottom-player">
+                        <div class="player-left">
+                            <span class="player-icon" id="bottom-avatar"></span>
+                            <span class="player-name" id="bottom-name">Player</span>
+                            <span class="captured-row" id="bottom-captured"></span>
+                        </div>
+                        <span class="turn-dot" id="bottom-turn"></span>
+                    </div>
+                </div>
+            </div>
+
+            <aside class="sidebar">
+                <div class="sidebar-top">
+                    <span class="mode-heading" id="mode-title">vs Engine</span>
+                    <span class="status-text" id="status-badge">White to move</span>
+                </div>
+
+                <div class="config-group">
+                    <div class="config-row" id="side-control-row">
+                        <span class="config-label">Side</span>
+                        <div class="seg-group" id="player-side-group">
+                            <button class="seg-btn active" data-side="white">White</button>
+                            <button class="seg-btn" data-side="black">Black</button>
+                        </div>
+                    </div>
+
+                    <div class="config-col" id="depth-control-row">
+                        <div class="config-row">
+                            <span class="config-label">Engine Elo</span>
+                            <span class="config-val" id="elo-value">400</span>
+                        </div>
+                        <input type="range" id="elo-slider" min="100" max="2200" step="50" value="400" autocomplete="off">
+                    </div>
+
+                    <div class="config-col hidden" id="speed-control-row">
+                        <div class="config-row">
+                            <span class="config-label">Move Delay</span>
+                            <span class="config-val" id="speed-value">350ms</span>
+                        </div>
+                        <input type="range" id="speed-slider" min="100" max="1500" step="50" value="350">
+                    </div>
+                </div>
+
+                <div class="moves-wrap">
+                    <div class="moves-head">
+                        <span>Moves</span>
+                        <span class="eval-mini" id="eval-mini">0.00</span>
+                    </div>
+                    <div class="moves-list" id="moves-list"></div>
+                </div>
+
+                <div class="actions">
+                    <button class="btn btn-primary" id="new-game-btn">New Game</button>
+                    <div class="actions-sub">
+                        <button class="btn btn-flat" id="hint-btn">Hint</button>
+                        <button class="btn btn-flat" id="flip-btn">Flip</button>
+                        <button class="btn btn-flat hidden" id="pause-btn">Pause</button>
+                    </div>
+                </div>
+            </aside>
+        </main>
+    </div>
+
+    <script src="/app.js"></script>
+</body>
+</html>
