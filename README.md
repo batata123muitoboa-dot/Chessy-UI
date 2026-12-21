@@ -7,7 +7,7 @@
 
 ## Requirements
 
-- [Chessy](../Chessy) compiled with API mode support.
+- [Chessy](https://github.com/batata123muitoboa-dot/Chessy) compiled with API mode support.
 - Node.js.
 - A modern web browser.
 
