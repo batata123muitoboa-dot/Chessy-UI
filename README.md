@@ -1,8 +1,8 @@
 # <div align="center">Chessy-UI</div>
 
 <p align="center">
-  A web-based graphical interface for the Chessy chess engine.
-  Powered by [Chessy](https://github.com/batata123muitoboa-dot/Chessy).
+  A web-based graphical interface for the Chessy chess engine.<br>
+  Powered by <a href="https://github.com/batata123muitoboa-dot/Chessy">Chessy</a>.
 </p>
 
 ## Requirements
