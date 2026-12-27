@@ -73,20 +73,41 @@ const state = {
     lastMove: '',
     hintMove: '',
     selectedSq: null,
+    premove: null,
     moveHistory: [],
+    sanHistory: [],
+    fenHistory: ['rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1'],
+    viewPly: null,
+    soundEnabled: true,
+    gameOverDismissed: false,
+    lastEngineStats: null,
     pendingPromotion: null
 };
 
 const el = {
     board: document.getElementById('chessboard'),
+    boardOverlay: document.getElementById('board-overlay'),
     movesList: document.getElementById('moves-list'),
     statusBadge: document.getElementById('status-badge'),
     modeTitle: document.getElementById('mode-title'),
     evalFillBlack: document.getElementById('eval-fill-black'),
     evalScore: document.getElementById('eval-score'),
     evalMini: document.getElementById('eval-mini'),
+    engineStats: document.getElementById('engine-stats'),
+    copyFenBtn: document.getElementById('copy-fen-btn'),
+    loadFenBtn: document.getElementById('load-fen-btn'),
+    copyPgnBtn: document.getElementById('copy-pgn-btn'),
+    soundBtn: document.getElementById('sound-btn'),
+    soundIconOn: document.getElementById('sound-icon-on'),
+    soundIconOff: document.getElementById('sound-icon-off'),
+    navFirst: document.getElementById('nav-first'),
+    navPrev: document.getElementById('nav-prev'),
+    navNext: document.getElementById('nav-next'),
+    navLast: document.getElementById('nav-last'),
     topName: document.getElementById('top-name'),
     bottomName: document.getElementById('bottom-name'),
+    topPlayer: document.getElementById('top-player'),
+    bottomPlayer: document.getElementById('bottom-player'),
     topAvatar: document.getElementById('top-avatar'),
     bottomAvatar: document.getElementById('bottom-avatar'),
     topTurn: document.getElementById('top-turn'),
@@ -104,15 +125,63 @@ const el = {
     promoModal: document.getElementById('promotion-modal'),
     promoChoices: document.getElementById('promotion-choices'),
     gameOverModal: document.getElementById('gameover-modal'),
+    gameOverCloseBtn: document.getElementById('gameover-close-btn'),
     gameOverTitle: document.getElementById('gameover-title'),
     gameOverSubtitle: document.getElementById('gameover-subtitle')
 };
+
+let audioCtx = null;
+
+function playSound(kind) {
+    if (!state.soundEnabled) return;
+    const Ctx = window.AudioContext || window.webkitAudioContext;
+    if (!Ctx) return;
+    if (!audioCtx) audioCtx = new Ctx();
+    if (audioCtx.state === 'suspended') audioCtx.resume().catch(() => {});
+
+    const now = audioCtx.currentTime;
+    const osc = audioCtx.createOscillator();
+    const gain = audioCtx.createGain();
+
+    if (kind === 'capture') {
+        osc.type = 'triangle';
+        osc.frequency.setValueAtTime(240, now);
+        osc.frequency.exponentialRampToValueAtTime(95, now + 0.08);
+        gain.gain.setValueAtTime(0.16, now);
+        gain.gain.exponentialRampToValueAtTime(0.001, now + 0.09);
+    } else if (kind === 'check') {
+        osc.type = 'sine';
+        osc.frequency.setValueAtTime(540, now);
+        osc.frequency.exponentialRampToValueAtTime(420, now + 0.14);
+        gain.gain.setValueAtTime(0.12, now);
+        gain.gain.exponentialRampToValueAtTime(0.001, now + 0.15);
+    } else if (kind === 'end') {
+        osc.type = 'sine';
+        osc.frequency.setValueAtTime(440, now);
+        osc.frequency.exponentialRampToValueAtTime(330, now + 0.24);
+        gain.gain.setValueAtTime(0.12, now);
+        gain.gain.exponentialRampToValueAtTime(0.001, now + 0.25);
+    } else {
+        osc.type = 'sine';
+        osc.frequency.setValueAtTime(175, now);
+        osc.frequency.exponentialRampToValueAtTime(90, now + 0.055);
+        gain.gain.setValueAtTime(0.13, now);
+        gain.gain.exponentialRampToValueAtTime(0.001, now + 0.06);
+    }
+
+    osc.connect(gain);
+    gain.connect(audioCtx.destination);
+    osc.start(now);
+    osc.stop(now + 0.26);
+}
+
+let localSyncCount = 0;
 
 async function apiCommand(command) {
     const res = await fetch('/api/command', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ command })
+        body: JSON.stringify({ command, source: 'ui' })
     });
     return res.json();
 }
@@ -177,25 +246,150 @@ function computeCaptured(grid) {
     };
 }
 
+function uciToSan(uci, prevGrid, prevLegalMoves, nextStatus, nextInCheck) {
+    if (!uci || uci.length < 4 || !prevGrid) return uci;
+    const fromSq = coordToSquare(uci.slice(0, 2));
+    const toSq = coordToSquare(uci.slice(2, 4));
+    const piece = prevGrid[fromSq];
+    if (!piece) return uci;
+
+    const type = piece.toLowerCase();
+    const toCoord = uci.slice(2, 4);
+    const isEp = type === 'p' && (fromSq % 8 !== toSq % 8) && !prevGrid[toSq];
+    const isCapture = Boolean(prevGrid[toSq]) || isEp;
+
+    let san = '';
+    if (type === 'k' && Math.abs((toSq % 8) - (fromSq % 8)) === 2) {
+        san = (toSq % 8) === 6 ? 'O-O' : 'O-O-O';
+    } else if (type === 'p') {
+        if (isCapture) san += uci[0] + 'x';
+        san += toCoord;
+        if (uci.length === 5) san += '=' + uci[4].toUpperCase();
+    } else {
+        san += type.toUpperCase();
+        const sameTarget = prevLegalMoves.filter((m) => {
+            if (m.slice(2, 4) !== toCoord) return false;
+            const otherFrom = coordToSquare(m.slice(0, 2));
+            return otherFrom !== fromSq && prevGrid[otherFrom] === piece;
+        });
+        if (sameTarget.length > 0) {
+            const sameFile = sameTarget.some((m) => m[0] === uci[0]);
+            const sameRank = sameTarget.some((m) => m[1] === uci[1]);
+            if (!sameFile) san += uci[0];
+            else if (!sameRank) san += uci[1];
+            else san += uci.slice(0, 2);
+        }
+        if (isCapture) san += 'x';
+        san += toCoord;
+    }
+
+    if (nextStatus === 'checkmate') san += '#';
+    else if (nextInCheck) san += '+';
+    return san;
+}
+
 function updateFromResponse(data, animate = false) {
     if (!data || !data.ok) return;
+    const prevGrid = parseFenBoard(state.fen);
+    const prevLegal = state.legalMoves;
+    const prevLen = state.moveHistory.length;
+
     state.fen = data.fen;
     state.turn = data.turn;
     state.status = data.status;
     state.inCheck = data.inCheck;
     state.evalCp = data.evalCp || 0;
     state.legalMoves = data.legalMoves || [];
+    state.viewPly = null;
+
+    if (Array.isArray(data.moveHistory)) {
+        state.moveHistory = data.moveHistory;
+    }
+    if (state.moveHistory.length === 0) {
+        state.sanHistory = [];
+        state.fenHistory = [data.fen];
+    } else {
+        if (state.sanHistory.length < state.moveHistory.length && data.lastMove) {
+            state.sanHistory.push(uciToSan(data.lastMove, prevGrid, prevLegal, data.status, data.inCheck));
+        }
+        if (state.fenHistory.length <= state.moveHistory.length) {
+            state.fenHistory.push(data.fen);
+        }
+    }
+
     if (data.lastMove) {
         state.lastMove = data.lastMove;
+    } else if (state.moveHistory.length === 0) {
+        state.lastMove = '';
     }
+
+    if (data.depth !== undefined && data.nodes !== undefined) {
+        state.lastEngineStats = {
+            depth: data.depth,
+            nodes: data.nodes,
+            nps: data.nps || 0,
+            timeMs: data.timeMs || 0
+        };
+    }
+
     state.hintMove = '';
     renderAll();
 
     if (animate && data.lastMove && data.lastMove.length >= 4) {
         const fromSq = coordToSquare(data.lastMove.slice(0, 2));
         const toSq = coordToSquare(data.lastMove.slice(2, 4));
-        animatePieceSlide(fromSq, toSq);
+        const wasCapture = animateMoveEffects(fromSq, toSq, data.lastMove, prevGrid);
+        if (['checkmate', 'stalemate', 'draw'].includes(state.status)) {
+            playSound('end');
+        } else if (state.inCheck) {
+            playSound('check');
+        } else {
+            playSound(wasCapture ? 'capture' : 'move');
+        }
     }
+}
+
+function animateMoveEffects(fromSq, toSq, uci, prevGrid) {
+    animatePieceSlide(fromSq, toSq);
+    let wasCapture = false;
+
+    if (prevGrid) {
+        const movedPiece = prevGrid[fromSq];
+        const targetPiece = prevGrid[toSq];
+        const isEnPassant = movedPiece && movedPiece.toLowerCase() === 'p' &&
+                            (fromSq % 8 !== toSq % 8) && !targetPiece;
+        if (targetPiece || isEnPassant) {
+            wasCapture = true;
+            spawnCaptureBurst(toSq);
+        }
+
+        // Also animate rook slide on castling
+        if (movedPiece && movedPiece.toLowerCase() === 'k' && Math.abs((toSq % 8) - (fromSq % 8)) === 2) {
+            const rookMoves = { 6: [7, 5], 2: [0, 3], 62: [63, 61], 58: [56, 59] };
+            const rm = rookMoves[toSq];
+            if (rm) animatePieceSlide(rm[0], rm[1]);
+        }
+    }
+
+    if (uci.length === 5) {
+        const targetSqEl = el.board.querySelector(`[data-sq="${toSq}"]`);
+        const pieceEl = targetSqEl ? targetSqEl.querySelector('.piece-wrapper') : null;
+        if (pieceEl) {
+            pieceEl.classList.add('promote-pop');
+            setTimeout(() => pieceEl.classList.remove('promote-pop'), 300);
+        }
+    }
+
+    return wasCapture;
+}
+
+function spawnCaptureBurst(sq) {
+    const sqEl = el.board.querySelector(`[data-sq="${sq}"]`);
+    if (!sqEl) return;
+    const fx = document.createElement('div');
+    fx.className = 'capture-fx';
+    sqEl.appendChild(fx);
+    setTimeout(() => fx.remove(), 360);
 }
 
 function animatePieceSlide(fromSq, toSq) {
@@ -223,25 +417,115 @@ function animatePieceSlide(fromSq, toSq) {
     pieceEl.style.transform = 'translate(0, 0)';
 }
 
+function isReviewingHistory() {
+    return state.viewPly !== null && state.viewPly < state.fenHistory.length - 1;
+}
+
+function activeDisplayFen() {
+    if (state.viewPly !== null && state.fenHistory[state.viewPly]) {
+        return state.fenHistory[state.viewPly];
+    }
+    return state.fen;
+}
+
+function activeDisplayLastMove() {
+    if (state.viewPly !== null) {
+        return state.viewPly > 0 ? (state.moveHistory[state.viewPly - 1] || '') : '';
+    }
+    return state.lastMove;
+}
+
 function renderAll() {
     renderBoard();
+    renderBoardOverlay();
     renderEvalBar();
     renderPlayers();
     renderMoves();
+    renderEngineStats();
     renderStatus();
 }
 
+function formatCompactNum(n) {
+    if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1)}M`;
+    if (n >= 1_000) return `${(n / 1_000).toFixed(1)}k`;
+    return String(n);
+}
+
+function renderEngineStats() {
+    if (!el.engineStats) return;
+    if (!state.lastEngineStats) {
+        el.engineStats.textContent = 'Ready';
+        return;
+    }
+    const { depth, nodes, nps, timeMs } = state.lastEngineStats;
+    const parts = [`d${depth}`, `${formatCompactNum(nodes)} nodes`];
+    if (nps > 0) parts.push(`${formatCompactNum(nps)} nps`);
+    if (timeMs > 0) parts.push(`${timeMs}ms`);
+    el.engineStats.textContent = parts.join(' · ');
+}
+
+function squareCenterOverlay(sq) {
+    const rank = Math.floor(sq / 8);
+    const file = sq % 8;
+    const row = state.flipped ? rank : 7 - rank;
+    const col = state.flipped ? 7 - file : file;
+    return { x: col * 100 + 50, y: row * 100 + 50 };
+}
+
+function renderBoardOverlay() {
+    if (!el.boardOverlay) return;
+    el.boardOverlay.innerHTML = '';
+    if (!state.hintMove || state.hintMove.length < 4) return;
+
+    const fromSq = coordToSquare(state.hintMove.slice(0, 2));
+    const toSq = coordToSquare(state.hintMove.slice(2, 4));
+    if (fromSq < 0 || toSq < 0) return;
+
+    const p1 = squareCenterOverlay(fromSq);
+    const p2 = squareCenterOverlay(toSq);
+    const dx = p2.x - p1.x;
+    const dy = p2.y - p1.y;
+    const len = Math.hypot(dx, dy);
+    if (len < 1) return;
+
+    const ux = dx / len;
+    const uy = dy / len;
+    const endX = p2.x - ux * 18;
+    const endY = p2.y - uy * 18;
+
+    const line = document.createElementNS('http://www.w3.org/2000/svg', 'line');
+    line.setAttribute('x1', String(p1.x));
+    line.setAttribute('y1', String(p1.y));
+    line.setAttribute('x2', String(endX));
+    line.setAttribute('y2', String(endY));
+    line.setAttribute('class', 'hint-arrow');
+
+    const headLen = 28;
+    const headWidth = 17;
+    const bx = p2.x - ux * headLen;
+    const by = p2.y - uy * headLen;
+    const px = -uy * headWidth;
+    const py = ux * headWidth;
+
+    const head = document.createElementNS('http://www.w3.org/2000/svg', 'polygon');
+    head.setAttribute('points', `${p2.x},${p2.y} ${bx + px},${by + py} ${bx - px},${by - py}`);
+    head.setAttribute('class', 'hint-arrow-head');
+
+    el.boardOverlay.append(line, head);
+}
+
 function renderBoard() {
-    const grid = parseFenBoard(state.fen);
+    const grid = parseFenBoard(activeDisplayFen());
     el.board.innerHTML = '';
 
-    const lastFrom = state.lastMove ? coordToSquare(state.lastMove.slice(0, 2)) : -1;
-    const lastTo = state.lastMove ? coordToSquare(state.lastMove.slice(2, 4)) : -1;
+    const shownLastMove = activeDisplayLastMove();
+    const lastFrom = shownLastMove ? coordToSquare(shownLastMove.slice(0, 2)) : -1;
+    const lastTo = shownLastMove ? coordToSquare(shownLastMove.slice(2, 4)) : -1;
     const hintFrom = state.hintMove ? coordToSquare(state.hintMove.slice(0, 2)) : -1;
     const hintTo = state.hintMove ? coordToSquare(state.hintMove.slice(2, 4)) : -1;
 
     const legalTargets = new Set();
-    if (state.selectedSq !== null) {
+    if (state.selectedSq !== null && !isReviewingHistory()) {
         const fromStr = squareToCoord(state.selectedSq);
         for (const m of state.legalMoves) {
             if (m.startsWith(fromStr)) {
@@ -266,9 +550,12 @@ function renderBoard() {
             if (sq === state.selectedSq) sqEl.classList.add('selected');
             else if (sq === lastFrom || sq === lastTo) sqEl.classList.add('last-move');
             if (sq === hintFrom || sq === hintTo) sqEl.classList.add('hint-sq');
+            if (state.premove && (sq === state.premove.fromSq || sq === state.premove.toSq)) {
+                sqEl.classList.add('premove-sq');
+            }
 
             const piece = grid[sq];
-            if (state.inCheck && piece === kingChar) {
+            if (!isReviewingHistory() && state.inCheck && piece === kingChar) {
                 sqEl.classList.add('in-check');
             }
 
@@ -368,10 +655,14 @@ function renderPlayers() {
     const isEnded = ['checkmate', 'stalemate', 'draw'].includes(state.status);
     el.topTurn.classList.toggle('active', !isEnded && state.turn === topColor);
     el.bottomTurn.classList.toggle('active', !isEnded && state.turn === bottomColor);
+    if (el.topPlayer) el.topPlayer.classList.toggle('active-player', !isEnded && state.turn === topColor);
+    if (el.bottomPlayer) el.bottomPlayer.classList.toggle('active-player', !isEnded && state.turn === bottomColor);
 }
 
 function renderMoves() {
     el.movesList.innerHTML = '';
+    const currentPly = state.viewPly !== null ? state.viewPly : state.moveHistory.length;
+
     for (let i = 0; i < state.moveHistory.length; i += 2) {
         const row = document.createElement('div');
         row.className = 'move-row';
@@ -381,17 +672,43 @@ function renderMoves() {
         num.textContent = `${Math.floor(i / 2) + 1}.`;
 
         const w = document.createElement('span');
-        w.className = `move-cell ${i === state.moveHistory.length - 1 ? 'latest' : ''}`;
-        w.textContent = state.moveHistory[i];
+        const wPly = i + 1;
+        w.className = `move-cell ${i === state.moveHistory.length - 1 ? 'latest' : ''} ${currentPly === wPly ? 'active-ply' : ''}`;
+        w.textContent = state.sanHistory[i] || state.moveHistory[i];
+        w.addEventListener('click', () => setViewPly(wPly));
 
         const b = document.createElement('span');
-        b.className = `move-cell ${i + 1 === state.moveHistory.length - 1 ? 'latest' : ''}`;
-        b.textContent = state.moveHistory[i + 1] || '';
+        const bMove = state.sanHistory[i + 1] || state.moveHistory[i + 1] || '';
+        const bPly = i + 2;
+        b.className = `move-cell ${i + 1 === state.moveHistory.length - 1 ? 'latest' : ''} ${bMove && currentPly === bPly ? 'active-ply' : ''}`;
+        b.textContent = bMove;
+        if (bMove) {
+            b.addEventListener('click', () => setViewPly(bPly));
+        }
 
         row.append(num, w, b);
         el.movesList.appendChild(row);
     }
-    el.movesList.scrollTop = el.movesList.scrollHeight;
+
+    if (state.viewPly === null) {
+        el.movesList.scrollTop = el.movesList.scrollHeight;
+    }
+
+    if (el.navFirst) {
+        const maxPly = state.fenHistory.length - 1;
+        el.navFirst.disabled = currentPly <= 0;
+        el.navPrev.disabled = currentPly <= 0;
+        el.navNext.disabled = currentPly >= maxPly;
+        el.navLast.disabled = currentPly >= maxPly;
+    }
+}
+
+function setViewPly(ply) {
+    const maxPly = state.fenHistory.length - 1;
+    const clamped = Math.max(0, Math.min(maxPly, ply));
+    state.viewPly = (clamped === maxPly) ? null : clamped;
+    state.selectedSq = null;
+    renderAll();
 }
 
 function renderStatus() {
@@ -423,20 +740,55 @@ function renderStatus() {
 
 function showGameOver(title, subtitle) {
     stopAutoLoop();
+    if (state.gameOverDismissed) return;
     el.gameOverTitle.textContent = title;
     el.gameOverSubtitle.textContent = subtitle;
     el.gameOverModal.classList.remove('hidden');
 }
 
+function hideGameOver() {
+    state.gameOverDismissed = true;
+    el.gameOverModal.classList.add('hidden');
+}
+
 function canHumanMove() {
-    if (state.busy) return false;
+    if (state.busy || isReviewingHistory()) return false;
     if (['checkmate', 'stalemate', 'draw'].includes(state.status)) return false;
     if (state.mode === 'automated') return false;
     if (state.mode === 'vs-ai' && state.turn !== state.playerSide) return false;
     return true;
 }
 
+function canPremove() {
+    return state.mode === 'vs-ai' && state.busy && !isReviewingHistory() &&
+           !['checkmate', 'stalemate', 'draw'].includes(state.status);
+}
+
 function onSquareClick(sq, piece) {
+    if (canPremove()) {
+        const isMyPiece = piece && ((state.playerSide === 'white' && piece === piece.toUpperCase()) ||
+                                    (state.playerSide === 'black' && piece === piece.toLowerCase()));
+        if (state.selectedSq === null) {
+            if (isMyPiece) {
+                state.selectedSq = sq;
+                state.premove = null;
+                renderBoard();
+            } else if (state.premove) {
+                state.premove = null;
+                renderBoard();
+            }
+        } else if (state.selectedSq === sq) {
+            state.selectedSq = null;
+            state.premove = null;
+            renderBoard();
+        } else {
+            state.premove = { fromSq: state.selectedSq, toSq: sq };
+            state.selectedSq = null;
+            renderBoard();
+        }
+        return;
+    }
+
     if (!canHumanMove()) return;
 
     if (state.selectedSq === null) {
@@ -601,17 +953,24 @@ async function executePlayerMove(uci, animate = true) {
     state.busy = true;
     renderStatus();
 
-    const data = await apiCommand(`move ${uci}`);
-    state.busy = false;
+    localSyncCount++;
+    let data;
+    try {
+        data = await apiCommand(`move ${uci}`);
+        state.busy = false;
 
-    if (data.ok) {
-        state.moveHistory.push(uci);
-        updateFromResponse(data, animate);
-        if (state.mode === 'vs-ai' && !['checkmate', 'stalemate', 'draw'].includes(state.status)) {
-            await triggerAiMove();
+        if (data.ok) {
+            state.moveHistory.push(uci);
+            updateFromResponse(data, animate);
+        } else {
+            renderAll();
         }
-    } else {
-        renderAll();
+    } finally {
+        localSyncCount--;
+    }
+
+    if (data && data.ok && state.mode === 'vs-ai' && !['checkmate', 'stalemate', 'draw'].includes(state.status)) {
+        await triggerAiMove();
     }
 }
 
@@ -621,23 +980,41 @@ async function triggerAiMove() {
     renderStatus();
     el.topAvatar.classList.add('thinking-pulse');
 
-    const startedAt = Date.now();
-    const minThinkMs = state.mode === 'automated' ? 150 : (550 + Math.random() * 250);
+    localSyncCount++;
+    try {
+        const startedAt = Date.now();
+        const minThinkMs = state.mode === 'automated' ? 150 : (550 + Math.random() * 250);
 
-    const data = await apiCommand(`ai elo ${state.elo}`);
-    const elapsed = Date.now() - startedAt;
-    if (elapsed < minThinkMs) {
-        await new Promise((r) => setTimeout(r, minThinkMs - elapsed));
+        const data = await apiCommand(`ai elo ${state.elo}`);
+        const elapsed = Date.now() - startedAt;
+        if (elapsed < minThinkMs) {
+            await new Promise((r) => setTimeout(r, minThinkMs - elapsed));
+        }
+
+        el.topAvatar.classList.remove('thinking-pulse');
+        state.busy = false;
+
+        if (data.ok && data.lastMove) {
+            state.moveHistory.push(data.lastMove);
+            updateFromResponse(data, true);
+        } else {
+            renderStatus();
+        }
+    } finally {
+        localSyncCount--;
     }
 
-    el.topAvatar.classList.remove('thinking-pulse');
-    state.busy = false;
-
-    if (data.ok && data.lastMove) {
-        state.moveHistory.push(data.lastMove);
-        updateFromResponse(data, true);
-    } else {
-        renderStatus();
+    if (state.premove && state.mode === 'vs-ai' && state.turn === state.playerSide &&
+        !['checkmate', 'stalemate', 'draw'].includes(state.status)) {
+        const pm = state.premove;
+        state.premove = null;
+        const prefix = squareToCoord(pm.fromSq) + squareToCoord(pm.toSq);
+        const match = state.legalMoves.find((m) => m === prefix || m === prefix + 'q');
+        if (match) {
+            await executePlayerMove(match, true);
+        } else {
+            renderBoard();
+        }
     }
 }
 
@@ -662,16 +1039,27 @@ function scheduleAutoStep() {
 async function startNewGame() {
     stopAutoLoop();
     state.selectedSq = null;
+    state.premove = null;
     state.moveHistory = [];
+    state.sanHistory = [];
+    state.fenHistory = ['rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1'];
+    state.viewPly = null;
+    state.lastEngineStats = null;
     state.lastMove = '';
     state.hintMove = '';
+    state.gameOverDismissed = false;
     state.autoPaused = false;
     el.pauseBtn.textContent = 'Pause';
     el.gameOverModal.classList.add('hidden');
     el.promoModal.classList.add('hidden');
 
-    const data = await apiCommand('reset');
-    updateFromResponse(data);
+    localSyncCount++;
+    try {
+        const data = await apiCommand('reset');
+        updateFromResponse(data);
+    } finally {
+        localSyncCount--;
+    }
 
     if (state.mode === 'vs-ai' && state.playerSide === 'black') {
         await triggerAiMove();
@@ -716,6 +1104,7 @@ document.querySelectorAll('#player-side-group .seg-btn').forEach((btn) => {
 el.eloSlider.addEventListener('input', (e) => {
     state.elo = Number(e.target.value);
     el.eloValue.textContent = String(state.elo);
+    try { localStorage.setItem('chessy.elo', String(state.elo)); } catch (_) {}
     renderPlayers();
 });
 
@@ -726,26 +1115,146 @@ el.speedSlider.addEventListener('input', (e) => {
 
 document.getElementById('board-theme').addEventListener('change', (e) => {
     el.board.className = `chessboard theme-${e.target.value}`;
+    try { localStorage.setItem('chessy.theme', e.target.value); } catch (_) {}
+});
+
+el.board.addEventListener('contextmenu', (e) => {
+    if (state.premove || state.selectedSq !== null) {
+        e.preventDefault();
+        state.premove = null;
+        state.selectedSq = null;
+        renderBoard();
+    }
 });
 
 document.getElementById('new-game-btn').addEventListener('click', startNewGame);
 document.getElementById('gameover-new-btn').addEventListener('click', startNewGame);
+el.gameOverCloseBtn.addEventListener('click', hideGameOver);
+el.gameOverModal.addEventListener('click', (e) => {
+    if (e.target === el.gameOverModal) hideGameOver();
+});
 
 document.getElementById('flip-btn').addEventListener('click', () => {
     state.flipped = !state.flipped;
+    el.board.classList.remove('flipping');
+    void el.board.offsetWidth;
+    el.board.classList.add('flipping');
     renderAll();
 });
 
 el.hintBtn.addEventListener('click', async () => {
     if (state.busy || ['checkmate', 'stalemate', 'draw'].includes(state.status)) return;
+    if (isReviewingHistory()) setViewPly(state.fenHistory.length - 1);
     state.busy = true;
     renderStatus();
     const res = await apiCommand(`hint elo ${state.elo}`);
     state.busy = false;
     if (res.ok && res.bestMove) {
         state.hintMove = res.bestMove;
+        if (res.depth !== undefined && res.nodes !== undefined) {
+            state.lastEngineStats = {
+                depth: res.depth,
+                nodes: res.nodes,
+                nps: res.nps || 0,
+                timeMs: res.timeMs || 0
+            };
+        }
     }
     renderAll();
+});
+
+el.soundBtn.addEventListener('click', () => {
+    state.soundEnabled = !state.soundEnabled;
+    try { localStorage.setItem('chessy.sound', state.soundEnabled ? '1' : '0'); } catch (_) {}
+    el.soundBtn.classList.toggle('muted', !state.soundEnabled);
+    el.soundIconOn.classList.toggle('hidden', !state.soundEnabled);
+    el.soundIconOff.classList.toggle('hidden', state.soundEnabled);
+});
+
+el.copyFenBtn.addEventListener('click', async () => {
+    const fen = activeDisplayFen();
+    try {
+        await navigator.clipboard.writeText(fen);
+        const orig = el.copyFenBtn.textContent;
+        el.copyFenBtn.textContent = 'Copied';
+        setTimeout(() => { el.copyFenBtn.textContent = orig; }, 1100);
+    } catch (_) {}
+});
+
+el.loadFenBtn.addEventListener('click', async () => {
+    const fen = window.prompt('Paste FEN position:', activeDisplayFen());
+    if (!fen || !fen.trim()) return;
+    localSyncCount++;
+    try {
+        const res = await apiCommand(`fen ${fen.trim()}`);
+        if (res.ok) {
+            state.moveHistory = [];
+            state.sanHistory = [];
+            state.fenHistory = [res.fen];
+            state.premove = null;
+            updateFromResponse(res);
+        } else {
+            window.alert(res.error || 'Invalid FEN');
+        }
+    } finally {
+        localSyncCount--;
+    }
+});
+
+el.copyPgnBtn.addEventListener('click', async () => {
+    const moves = [];
+    for (let i = 0; i < state.sanHistory.length; i += 2) {
+        const n = Math.floor(i / 2) + 1;
+        const w = state.sanHistory[i];
+        const b = state.sanHistory[i + 1];
+        moves.push(b ? `${n}. ${w} ${b}` : `${n}. ${w}`);
+    }
+    let resultTag = '*';
+    if (state.status === 'checkmate') resultTag = state.turn === 'white' ? '0-1' : '1-0';
+    else if (state.status === 'stalemate' || state.status === 'draw') resultTag = '1/2-1/2';
+    const pgn = `[Event "Chessy Game"]\n[Result "${resultTag}"]\n\n${moves.join(' ')} ${resultTag}`.trim();
+    try {
+        await navigator.clipboard.writeText(pgn);
+        const orig = el.copyPgnBtn.textContent;
+        el.copyPgnBtn.textContent = 'Copied';
+        setTimeout(() => { el.copyPgnBtn.textContent = orig; }, 1100);
+    } catch (_) {}
+});
+
+el.navFirst.addEventListener('click', () => setViewPly(0));
+el.navPrev.addEventListener('click', () => {
+    const cur = state.viewPly !== null ? state.viewPly : state.fenHistory.length - 1;
+    setViewPly(cur - 1);
+});
+el.navNext.addEventListener('click', () => {
+    const cur = state.viewPly !== null ? state.viewPly : state.fenHistory.length - 1;
+    setViewPly(cur + 1);
+});
+el.navLast.addEventListener('click', () => setViewPly(state.fenHistory.length - 1));
+
+window.addEventListener('keydown', (e) => {
+    if (e.target.tagName === 'INPUT' || e.target.tagName === 'SELECT') return;
+    if (e.key === 'ArrowLeft') {
+        e.preventDefault();
+        el.navPrev.click();
+    } else if (e.key === 'ArrowRight') {
+        e.preventDefault();
+        el.navNext.click();
+    } else if (e.key === 'Home') {
+        e.preventDefault();
+        el.navFirst.click();
+    } else if (e.key === 'End') {
+        e.preventDefault();
+        el.navLast.click();
+    } else if (e.key === 'f' || e.key === 'F') {
+        document.getElementById('flip-btn').click();
+    } else if (e.key === 'h' || e.key === 'H') {
+        if (!el.hintBtn.classList.contains('hidden')) el.hintBtn.click();
+    } else if (e.key === 'Escape') {
+        if (!el.gameOverModal.classList.contains('hidden')) hideGameOver();
+    } else if (e.key === 'm' || e.key === 'M') {
+        el.soundBtn.click();
+    }
 });
 
 el.pauseBtn.addEventListener('click', () => {
@@ -755,7 +1264,39 @@ el.pauseBtn.addEventListener('click', () => {
     else stopAutoLoop();
 });
 
-// Boot
+// Live sync with external API clients via SSE
+if (typeof EventSource !== 'undefined') {
+    const evtSource = new EventSource('/api/events');
+    evtSource.addEventListener('state', (e) => {
+        if (localSyncCount > 0) return;
+        try {
+            const data = JSON.parse(e.data);
+            if (!data || !data.ok || data.source === 'ui') return;
+            if (data.fen !== state.fen || (data.lastMove || '') !== state.lastMove) {
+                updateFromResponse(data, Boolean(data.lastMove));
+            }
+        } catch (_) {}
+    });
+}
+
+// Boot (restore preferences)
+try {
+    const savedElo = localStorage.getItem('chessy.elo');
+    if (savedElo) state.elo = Math.max(100, Math.min(2200, Number(savedElo)));
+    const savedTheme = localStorage.getItem('chessy.theme');
+    if (savedTheme && ['green', 'brown', 'blue'].includes(savedTheme)) {
+        document.getElementById('board-theme').value = savedTheme;
+        el.board.className = `chessboard theme-${savedTheme}`;
+    }
+    const savedSound = localStorage.getItem('chessy.sound');
+    if (savedSound === '0') {
+        state.soundEnabled = false;
+        el.soundBtn.classList.add('muted');
+        el.soundIconOn.classList.add('hidden');
+        el.soundIconOff.classList.remove('hidden');
+    }
+} catch (_) {}
+
 el.eloSlider.value = String(state.elo);
 el.eloValue.textContent = String(state.elo);
 startNewGame();

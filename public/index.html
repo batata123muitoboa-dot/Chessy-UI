@@ -4,12 +4,17 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Chessy</title>
-    <link rel="stylesheet" href="/styles.css">
+    <link rel="stylesheet" href="/styles.css?v=6">
 </head>
 <body>
     <div class="app">
         <header class="header">
-            <div class="brand">Chessy</div>
+            <div class="brand">
+                <svg class="brand-icon" viewBox="0 0 24 24" width="18" height="18" fill="currentColor" aria-hidden="true">
+                    <path d="M19 22H5v-2h14v2M13 2c-2.5 0-4.7 1.3-6 3.3l1.7 1.2C9.6 5.1 11.2 4.2 13 4.2c1.1 0 2.1.4 2.9 1.1L11 10.2c-.8.8-.8 2.1 0 2.8.7.7 1.9.8 2.7.1l1.8-1.5c-.5 1.8-1.7 3.4-3.3 4.4L10 17.5V19h9v-2.5c0-3.2-1.5-6.1-3.9-8l2.2-2.2c.4-.4.4-1 0-1.4C16.2 3.1 14.7 2 13 2z"/>
+                </svg>
+                <span>Chessy</span>
+            </div>
 
             <nav class="tabs" aria-label="Modes">
                 <button class="nav-btn active" data-mode="vs-ai">vs Engine</button>
@@ -18,6 +23,18 @@
             </nav>
 
             <div class="header-right">
+                <button class="icon-btn" id="sound-btn" title="Toggle sound (M)" aria-label="Toggle sound">
+                    <svg id="sound-icon-on" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                        <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/>
+                        <path d="M15.54 8.46a5 5 0 0 1 0 7.07"/>
+                        <path d="M19.07 4.93a10 10 0 0 1 0 14.14"/>
+                    </svg>
+                    <svg id="sound-icon-off" class="hidden" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                        <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/>
+                        <line x1="23" y1="9" x2="17" y2="15"/>
+                        <line x1="17" y1="9" x2="23" y2="15"/>
+                    </svg>
+                </button>
                 <select id="board-theme" class="select" title="Board theme">
                     <option value="green">Green</option>
                     <option value="brown">Wood</option>
@@ -30,6 +47,7 @@
             <div class="board-area">
                 <div class="eval-bar" id="eval-bar" title="Evaluation">
                     <div class="eval-fill-black" id="eval-fill-black"></div>
+                    <div class="eval-mid-tick"></div>
                     <span class="eval-score" id="eval-score">0.0</span>
                 </div>
 
@@ -45,6 +63,7 @@
 
                     <div class="board-container">
                         <div class="chessboard theme-green" id="chessboard"></div>
+                        <svg class="board-overlay" id="board-overlay" viewBox="0 0 800 800" aria-hidden="true"></svg>
 
                         <div class="promotion-overlay hidden" id="promotion-modal">
                             <div class="modal-box">
@@ -55,6 +74,7 @@
 
                         <div class="gameover-overlay hidden" id="gameover-modal">
                             <div class="modal-box">
+                                <button class="modal-close" id="gameover-close-btn" title="Close (Esc)" aria-label="Close">&times;</button>
                                 <h2 id="gameover-title">Checkmate</h2>
                                 <p id="gameover-subtitle">White wins</p>
                                 <button class="btn btn-primary" id="gameover-new-btn">New Game</button>
@@ -108,10 +128,23 @@
                 <div class="moves-wrap">
                     <div class="moves-head">
                         <span>Moves</span>
-                        <span class="eval-mini" id="eval-mini">0.00</span>
+                        <div class="moves-head-right">
+                            <span class="eval-mini" id="eval-mini">0.00</span>
+                            <button class="mini-action" id="copy-fen-btn" title="Copy FEN">FEN</button>
+                            <button class="mini-action" id="load-fen-btn" title="Load FEN">Load</button>
+                            <button class="mini-action" id="copy-pgn-btn" title="Copy PGN">PGN</button>
+                        </div>
                     </div>
                     <div class="moves-list" id="moves-list"></div>
+                    <div class="moves-nav" aria-label="Move navigation">
+                        <button class="nav-step-btn" id="nav-first" title="First move (Home)">|&lt;</button>
+                        <button class="nav-step-btn" id="nav-prev" title="Previous move (←)">&lt;</button>
+                        <button class="nav-step-btn" id="nav-next" title="Next move (→)">&gt;</button>
+                        <button class="nav-step-btn" id="nav-last" title="Latest move (End)">&gt;|</button>
+                    </div>
                 </div>
+
+                <div class="engine-stats" id="engine-stats">Ready</div>
 
                 <div class="actions">
                     <button class="btn btn-primary" id="new-game-btn">New Game</button>
@@ -125,6 +158,6 @@
         </main>
     </div>
 
-    <script src="/app.js"></script>
+    <script src="/app.js?v=6"></script>
 </body>
 </html>
